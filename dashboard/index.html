@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Echo — AI Model Performance Dashboard</title>
+    <meta name="description" content="Dashboard performa seluruh model AI yang di-fine-tune untuk proyek Echo Robot Assistant">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Ambient background blobs -->
+<div class="bg-blob blob-1"></div>
+<div class="bg-blob blob-2"></div>
+<div class="bg-blob blob-3"></div>
+
+<!-- Header -->
+<header id="header">
+    <div class="header-inner">
+        <div class="logo">
+            <div class="logo-icon">
+                <svg viewBox="0 0 40 40" fill="none"><circle cx="20" cy="20" r="18" stroke="url(#lg)" stroke-width="2.5"/><circle cx="14" cy="16" r="3" fill="#60a5fa"/><circle cx="26" cy="16" r="3" fill="#a78bfa"/><path d="M13 26c2 3 5 4 7 4s5-1 7-4" stroke="#34d399" stroke-width="2" stroke-linecap="round"/><defs><linearGradient id="lg" x1="0" y1="0" x2="40" y2="40"><stop stop-color="#60a5fa"/><stop offset="1" stop-color="#a78bfa"/></linearGradient></defs></svg>
+            </div>
+            <div>
+                <h1>Echo</h1>
+                <span class="subtitle">AI Model Performance Dashboard</span>
+            </div>
+        </div>
+        <nav id="nav">
+            <a href="#overview" class="nav-link active" data-section="overview">Overview</a>
+            <a href="#yolo" class="nav-link" data-section="yolo">Vision</a>
+            <a href="#whisper" class="nav-link" data-section="whisper">Speech</a>
+            <a href="#llm" class="nav-link" data-section="llm">Brain</a>
+            <a href="#realworld" class="nav-link" data-section="realworld">Real-World</a>
+        </nav>
+    </div>
+</header>
+
+<main>
+
+<!-- ==================== OVERVIEW ==================== -->
+<section id="overview" class="section">
+    <div class="section-header">
+        <span class="section-badge">Overview</span>
+        <h2>Ringkasan Performa Sistem</h2>
+        <p class="section-desc">Evaluasi menyeluruh seluruh pipeline AI pada robot asisten Echo</p>
+    </div>
+
+    <!-- Stat Cards -->
+    <div class="stat-grid">
+        <div class="stat-card" style="--accent: #60a5fa;">
+            <div class="stat-icon">👁️</div>
+            <div class="stat-value" data-count="90.5">0</div>
+            <div class="stat-unit">% mAP50</div>
+            <div class="stat-label">YOLO Gestures (Best)</div>
+        </div>
+        <div class="stat-card" style="--accent: #34d399;">
+            <div class="stat-icon">🎤</div>
+            <div class="stat-value" data-count="75.1">0</div>
+            <div class="stat-unit">% WER</div>
+            <div class="stat-label">Whisper STT</div>
+        </div>
+        <div class="stat-card" style="--accent: #f472b6;">
+            <div class="stat-icon">🧠</div>
+            <div class="stat-value" data-count="320">0</div>
+            <div class="stat-unit">pairs</div>
+            <div class="stat-label">LLM Fine-Tune Dataset</div>
+        </div>
+        <div class="stat-card" style="--accent: #fbbf24;">
+            <div class="stat-icon">🤖</div>
+            <div class="stat-value" data-count="177">0</div>
+            <div class="stat-unit">interactions</div>
+            <div class="stat-label">Real-World Tested</div>
+        </div>
+    </div>
+
+    <!-- Infra Card -->
+    <div class="glass-card infra-card">
+        <h3>🏗️ Infrastruktur</h3>
+        <div class="infra-grid">
+            <div class="infra-item"><span class="infra-key">GPU</span><span class="infra-val">NVIDIA RTX 3050 Laptop</span></div>
+            <div class="infra-item"><span class="infra-key">CUDA</span><span class="infra-val">13.0</span></div>
+            <div class="infra-item"><span class="infra-key">Python</span><span class="infra-val">3.10.11</span></div>
+            <div class="infra-item"><span class="infra-key">PyTorch</span><span class="infra-val">2.6.0+cu124</span></div>
+            <div class="infra-item"><span class="infra-key">VRAM</span><span class="infra-val">~2.6 GB</span></div>
+            <div class="infra-item"><span class="infra-key">Transformers</span><span class="infra-val">5.3.0</span></div>
+        </div>
+    </div>
+
+    <!-- Model Status Table -->
+    <div class="glass-card">
+        <h3>📋 Status Seluruh Model</h3>
+        <div class="table-wrap">
+            <table id="status-table">
+                <thead>
+                    <tr>
+                        <th>Model</th>
+                        <th>Metrik Utama</th>
+                        <th>Nilai</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td><span class="model-badge vision">YOLO Gestures</span></td>
+                        <td>mAP50</td>
+                        <td class="mono">90.5%</td>
+                        <td><span class="status-pill excellent">Excellent</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="model-badge vision">YOLO Finetuned</span></td>
+                        <td>mAP50</td>
+                        <td class="mono">76.4%</td>
+                        <td><span class="status-pill good">Good</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="model-badge vision">YOLO Campus</span></td>
+                        <td>mAP50</td>
+                        <td class="mono">78.2%</td>
+                        <td><span class="status-pill warning">Overfit</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="model-badge stt">Whisper STT</span></td>
+                        <td>WER</td>
+                        <td class="mono">75.1%</td>
+                        <td><span class="status-pill good">Good</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="model-badge llm">Llama 3.2 3B</span></td>
+                        <td>Baseline</td>
+                        <td class="mono">3/5</td>
+                        <td><span class="status-pill fair">Fair</span></td>
+                    </tr>
+                    <tr>
+                        <td><span class="model-badge gesture">MediaPipe</span></td>
+                        <td>Accuracy</td>
+                        <td class="mono">100%</td>
+                        <td><span class="status-pill excellent">Excellent</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== YOLO VISION ==================== -->
+<section id="yolo" class="section">
+    <div class="section-header">
+        <span class="section-badge">Vision</span>
+        <h2>👁️ YOLO11n — Object Detection</h2>
+        <p class="section-desc">3 varian model vision yang di-fine-tune untuk deteksi objek & gestur tangan</p>
+    </div>
+
+    <!-- Tab Switcher -->
+    <div class="tab-bar" id="yolo-tabs">
+        <button class="tab active" data-tab="finetuned">Finetuned (COCO128)</button>
+        <button class="tab" data-tab="campus">Campus (COCO8)</button>
+        <button class="tab" data-tab="gestures">Gestures</button>
+    </div>
+
+    <!-- YOLO Finetuned -->
+    <div class="tab-content active" id="tab-finetuned">
+        <div class="two-col">
+            <div class="glass-card">
+                <h3>Konfigurasi Training</h3>
+                <div class="config-list">
+                    <div class="config-row"><span>Base Model</span><code>yolo11n.pt</code></div>
+                    <div class="config-row"><span>Dataset</span><code>COCO128 (128 images)</code></div>
+                    <div class="config-row"><span>Epochs</span><code>25</code></div>
+                    <div class="config-row"><span>Batch Size</span><code>8</code></div>
+                    <div class="config-row"><span>Image Size</span><code>640×640</code></div>
+                    <div class="config-row"><span>Learning Rate</span><code>0.01</code></div>
+                    <div class="config-row"><span>Optimizer</span><code>Auto</code></div>
+                    <div class="config-row"><span>Training Time</span><code>~84s</code></div>
+                </div>
+            </div>
+            <div class="glass-card">
+                <h3>Metrik Akhir (Epoch 25)</h3>
+                <div class="metric-ring-grid">
+                    <div class="metric-ring" data-value="76.4" data-color="#60a5fa"><div class="ring-label">mAP50</div></div>
+                    <div class="metric-ring" data-value="58.6" data-color="#a78bfa"><div class="ring-label">mAP50-95</div></div>
+                    <div class="metric-ring" data-value="78.2" data-color="#34d399"><div class="ring-label">Precision</div></div>
+                    <div class="metric-ring" data-value="69.3" data-color="#fbbf24"><div class="ring-label">Recall</div></div>
+                </div>
+            </div>
+        </div>
+        <div class="glass-card chart-card">
+            <h3>Training Curve — mAP50 & Loss per Epoch</h3>
+            <canvas id="chart-yolo-finetuned"></canvas>
+        </div>
+    </div>
+
+    <!-- YOLO Campus -->
+    <div class="tab-content" id="tab-campus">
+        <div class="two-col">
+            <div class="glass-card">
+                <h3>Konfigurasi Training</h3>
+                <div class="config-list">
+                    <div class="config-row"><span>Base Model</span><code>yolo11n.pt</code></div>
+                    <div class="config-row"><span>Dataset</span><code>COCO8 (8 images)</code></div>
+                    <div class="config-row"><span>Epochs</span><code>33 (dari 50)</code></div>
+                    <div class="config-row"><span>Batch Size</span><code>8</code></div>
+                    <div class="config-row"><span>Learning Rate</span><code>0.001</code></div>
+                    <div class="config-row"><span>Augmentation</span><code>Degrees:10°, Mixup:0.1</code></div>
+                    <div class="config-row"><span>Patience</span><code>15</code></div>
+                    <div class="config-row"><span>Training Time</span><code>~15s</code></div>
+                </div>
+            </div>
+            <div class="glass-card">
+                <h3>Metrik Best (Epoch 12)</h3>
+                <div class="metric-ring-grid">
+                    <div class="metric-ring" data-value="93.7" data-color="#60a5fa"><div class="ring-label">mAP50 (Peak)</div></div>
+                    <div class="metric-ring" data-value="62.5" data-color="#a78bfa"><div class="ring-label">mAP50-95</div></div>
+                    <div class="metric-ring" data-value="81.5" data-color="#34d399"><div class="ring-label">Precision</div></div>
+                    <div class="metric-ring" data-value="73.3" data-color="#fbbf24"><div class="ring-label">Recall</div></div>
+                </div>
+                <div class="alert warning" style="margin-top:1rem">
+                    <strong>⚠️ Overfit:</strong> Dataset terlalu kecil (8 gambar). mAP50 turun dari 93.7% → 78.2% di epoch 33.
+                </div>
+            </div>
+        </div>
+        <div class="glass-card chart-card">
+            <h3>Training Curve — mAP50 & Loss per Epoch</h3>
+            <canvas id="chart-yolo-campus"></canvas>
+        </div>
+    </div>
+
+    <!-- YOLO Gestures -->
+    <div class="tab-content" id="tab-gestures">
+        <div class="two-col">
+            <div class="glass-card">
+                <h3>Konfigurasi Training</h3>
+                <div class="config-list">
+                    <div class="config-row"><span>Base Model</span><code>yolo11n.pt</code></div>
+                    <div class="config-row"><span>Dataset</span><code>Hand Gesture Recognition</code></div>
+                    <div class="config-row"><span>Epochs</span><code>50</code></div>
+                    <div class="config-row"><span>Batch Size</span><code>16</code></div>
+                    <div class="config-row"><span>Image Size</span><code>640×640</code></div>
+                    <div class="config-row"><span>Learning Rate</span><code>0.01</code></div>
+                    <div class="config-row"><span>Patience</span><code>20</code></div>
+                    <div class="config-row"><span>Training Time</span><code>~25 menit</code></div>
+                </div>
+            </div>
+            <div class="glass-card">
+                <h3>Metrik Akhir (Epoch 50)</h3>
+                <div class="metric-ring-grid">
+                    <div class="metric-ring" data-value="90.5" data-color="#60a5fa"><div class="ring-label">mAP50</div></div>
+                    <div class="metric-ring" data-value="73.8" data-color="#a78bfa"><div class="ring-label">mAP50-95</div></div>
+                    <div class="metric-ring" data-value="82.8" data-color="#34d399"><div class="ring-label">Precision</div></div>
+                    <div class="metric-ring" data-value="85.1" data-color="#fbbf24"><div class="ring-label">Recall</div></div>
+                </div>
+            </div>
+        </div>
+        <div class="glass-card chart-card">
+            <h3>Training Curve — mAP50 & Loss per Epoch</h3>
+            <canvas id="chart-yolo-gestures"></canvas>
+        </div>
+    </div>
+
+    <!-- Compare Table -->
+    <div class="glass-card" style="margin-top: 2rem;">
+        <h3>📊 Perbandingan 3 Model YOLO</h3>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Model</th><th>Dataset</th><th>Epochs</th><th>mAP50</th><th>mAP50-95</th><th>Precision</th><th>Recall</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>yolo11n-finetuned</td><td>COCO128</td><td class="mono">25</td><td class="mono">76.4%</td><td class="mono">58.6%</td><td class="mono">78.2%</td><td class="mono">69.3%</td></tr>
+                    <tr><td>yolo11n-campus</td><td>COCO8</td><td class="mono">33</td><td class="mono">78.2%</td><td class="mono">54.1%</td><td class="mono">84.4%</td><td class="mono">65.0%</td></tr>
+                    <tr class="highlight-row"><td>yolo11n-gestures</td><td>Hand Gesture</td><td class="mono">50</td><td class="mono highlight">90.5%</td><td class="mono highlight">73.8%</td><td class="mono">82.8%</td><td class="mono highlight">85.1%</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="glass-card chart-card" style="margin-top:1.5rem">
+            <canvas id="chart-yolo-compare"></canvas>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== WHISPER STT ==================== -->
+<section id="whisper" class="section">
+    <div class="section-header">
+        <span class="section-badge">Speech</span>
+        <h2>🎤 Whisper — Speech-to-Text</h2>
+        <p class="section-desc">LoRA fine-tuning pada OpenAI Whisper Small untuk command recognition</p>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card">
+            <h3>Konfigurasi LoRA</h3>
+            <div class="config-list">
+                <div class="config-row"><span>Base Model</span><code>openai/whisper-small</code></div>
+                <div class="config-row"><span>Method</span><code>LoRA (PEFT)</code></div>
+                <div class="config-row"><span>LoRA Rank (r)</span><code>8</code></div>
+                <div class="config-row"><span>LoRA Alpha</span><code>32</code></div>
+                <div class="config-row"><span>LoRA Dropout</span><code>0.05</code></div>
+                <div class="config-row"><span>Target Modules</span><code>q_proj, v_proj</code></div>
+                <div class="config-row"><span>Adapter Size</span><code>3.4 MB</code></div>
+                <div class="config-row"><span>Epochs</span><code>5 (255 steps)</code></div>
+                <div class="config-row"><span>Batch Size</span><code>8</code></div>
+            </div>
+        </div>
+        <div class="glass-card">
+            <h3>Dataset Audio</h3>
+            <div class="dataset-stats">
+                <div class="ds-stat">
+                    <div class="ds-val">446</div>
+                    <div class="ds-key">Audio Files (.wav)</div>
+                </div>
+                <div class="ds-stat">
+                    <div class="ds-val">447</div>
+                    <div class="ds-key">Metadata Entries</div>
+                </div>
+                <div class="ds-stat">
+                    <div class="ds-val">64</div>
+                    <div class="ds-key">Base Commands</div>
+                </div>
+                <div class="ds-stat">
+                    <div class="ds-val">7</div>
+                    <div class="ds-key">Variasi / Command</div>
+                </div>
+            </div>
+            <h4 style="margin-top:1.2rem; color: var(--text-2);">Kategori Perintah</h4>
+            <div class="tag-group">
+                <span class="tag">Forward (11 variasi)</span>
+                <span class="tag">Backward (10 variasi)</span>
+                <span class="tag">Left (7 variasi)</span>
+                <span class="tag">Right (7 variasi)</span>
+                <span class="tag">Stop/Halt (11 variasi)</span>
+                <span class="tag">Visual Queries (10 variasi)</span>
+                <span class="tag">Object Locate (7 variasi)</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Training metrics table -->
+    <div class="glass-card">
+        <h3>📈 Metrik Training per Checkpoint</h3>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Step</th><th>Epoch</th><th>Training Loss</th><th>Eval Loss</th><th>Eval WER</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td class="mono">50</td><td class="mono">~1.0</td><td class="mono">0.0194</td><td class="mono">0.0116</td><td class="mono">100.0%</td><td><span class="status-pill fair">Awal</span></td></tr>
+                    <tr><td class="mono">100</td><td class="mono">~2.0</td><td class="mono">0.0172</td><td class="mono">0.0106</td><td class="mono">96.6%</td><td><span class="status-pill fair">Improving</span></td></tr>
+                    <tr class="highlight-row"><td class="mono">150</td><td class="mono">~3.0</td><td class="mono">0.0056</td><td class="mono highlight">0.0041</td><td class="mono highlight">75.1%</td><td><span class="status-pill excellent">★ Best</span></td></tr>
+                    <tr><td class="mono">200</td><td class="mono">~4.0</td><td class="mono">0.0004</td><td class="mono">0.0052</td><td class="mono">76.6%</td><td><span class="status-pill good">Plateau</span></td></tr>
+                    <tr><td class="mono">250</td><td class="mono">~5.0</td><td class="mono">0.0005</td><td class="mono">0.0048</td><td class="mono">77.6%</td><td><span class="status-pill good">Plateau</span></td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card chart-card">
+            <h3>Training Loss per Step</h3>
+            <canvas id="chart-whisper-loss"></canvas>
+        </div>
+        <div class="glass-card chart-card">
+            <h3>WER & Eval Loss per Checkpoint</h3>
+            <canvas id="chart-whisper-wer"></canvas>
+        </div>
+    </div>
+
+    <!-- Baseline comparison -->
+    <div class="glass-card">
+        <h3>🔀 Baseline vs Fine-Tuned</h3>
+        <div class="compare-cards">
+            <div class="compare-item before">
+                <div class="compare-label">SEBELUM Fine-Tune</div>
+                <div class="compare-metric">146.77<span>ms</span></div>
+                <div class="compare-sub">YOLO Inference Time</div>
+                <div class="compare-metric">0.69<span>s</span></div>
+                <div class="compare-sub">STT Latency (EN)</div>
+                <div class="compare-metric">2<span>errors</span></div>
+                <div class="compare-sub">Translation Errors</div>
+                <div class="status-pill fair" style="margin-top:.5rem">⚠️ FINE-TUNE TRIGGERED</div>
+            </div>
+            <div class="compare-arrow">→</div>
+            <div class="compare-item after">
+                <div class="compare-label">SESUDAH Fine-Tune</div>
+                <div class="compare-metric">&lt;100<span>ms</span></div>
+                <div class="compare-sub">YOLO Inference (Threaded)</div>
+                <div class="compare-metric">~0.6<span>s</span></div>
+                <div class="compare-sub">STT Latency (EN)</div>
+                <div class="compare-metric">↓<span>reduced</span></div>
+                <div class="compare-sub">Translation Errors</div>
+                <div class="status-pill excellent" style="margin-top:.5rem">✅ DEPLOYED</div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== LLM ==================== -->
+<section id="llm" class="section">
+    <div class="section-header">
+        <span class="section-badge">Brain</span>
+        <h2>🧠 Llama 3.2 3B — Robot Brain</h2>
+        <p class="section-desc">LoRA + SFT fine-tuning untuk menghasilkan output XML terstruktur dari input multimodal</p>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card">
+            <h3>Konfigurasi LoRA + SFT</h3>
+            <div class="config-list">
+                <div class="config-row"><span>Base Model</span><code>Llama-3.2-3B-Instruct</code></div>
+                <div class="config-row"><span>Quantization</span><code>4-bit NF4 + Double Quant</code></div>
+                <div class="config-row"><span>Method</span><code>LoRA + SFT (TRL)</code></div>
+                <div class="config-row"><span>LoRA Rank (r)</span><code>16</code></div>
+                <div class="config-row"><span>LoRA Alpha</span><code>32</code></div>
+                <div class="config-row"><span>Target Modules</span><code>7 modules (q/k/v/o/gate/up/down)</code></div>
+                <div class="config-row"><span>Adapter Size</span><code>46.4 MB</code></div>
+                <div class="config-row"><span>Max Steps</span><code>100</code></div>
+                <div class="config-row"><span>Batch Size</span><code>1 (grad accum: 4)</code></div>
+                <div class="config-row"><span>Learning Rate</span><code>2e-4</code></div>
+                <div class="config-row"><span>Precision</span><code>BF16</code></div>
+                <div class="config-row"><span>Optimizer</span><code>Paged AdamW 8-bit</code></div>
+                <div class="config-row"><span>Max Seq Length</span><code>512 tokens</code></div>
+            </div>
+        </div>
+        <div class="glass-card">
+            <h3>Dataset LLM</h3>
+            <div class="dataset-stats">
+                <div class="ds-stat">
+                    <div class="ds-val">200</div>
+                    <div class="ds-key">finetune_data.json (EN)</div>
+                </div>
+                <div class="ds-stat">
+                    <div class="ds-val">120</div>
+                    <div class="ds-key">robot_commands.jsonl (EN+ID)</div>
+                </div>
+                <div class="ds-stat lg">
+                    <div class="ds-val">320</div>
+                    <div class="ds-key">Total Instruction-Response Pairs</div>
+                </div>
+            </div>
+
+            <h4 style="margin-top:1.2rem; color: var(--text-2);">Format Anotasi</h4>
+            <div class="code-block">
+                <div class="code-label">Input →</div>
+                <pre>Visual Context: ['person', 'table', 'book']
+User Query: advance</pre>
+                <div class="code-label" style="margin-top:.5rem">Output →</div>
+                <pre>&lt;response&gt;Sure, I'll move forward.&lt;/response&gt;
+&lt;command&gt;FORWARD&lt;/command&gt;</pre>
+            </div>
+        </div>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card chart-card">
+            <h3>Distribusi Command dalam Dataset</h3>
+            <canvas id="chart-llm-dist"></canvas>
+        </div>
+        <div class="glass-card">
+            <h3>⚠️ Masalah yang Diidentifikasi</h3>
+            <div class="issue-list">
+                <div class="issue-item critical">
+                    <div class="issue-icon">🔴</div>
+                    <div>
+                        <strong>XML Leak</strong>
+                        <p>LLM &lt;8B parameter sering "bocor" teks di luar tag &lt;response&gt; dan &lt;command&gt;</p>
+                    </div>
+                </div>
+                <div class="issue-item warning">
+                    <div class="issue-icon">🟡</div>
+                    <div>
+                        <strong>Template Response</strong>
+                        <p>"Your natural spoken response here" muncul 3× di real-world log</p>
+                    </div>
+                </div>
+                <div class="issue-item warning">
+                    <div class="issue-icon">🟡</div>
+                    <div>
+                        <strong>False Command</strong>
+                        <p>LLM memberi FORWARD saat user hanya bertanya (tanpa intent gerak)</p>
+                    </div>
+                </div>
+                <div class="issue-item info">
+                    <div class="issue-icon">🔵</div>
+                    <div>
+                        <strong>Safety Gate Active</strong>
+                        <p>Parser XML + regex filter aktif memblokir command palsu di production</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== REAL-WORLD ==================== -->
+<section id="realworld" class="section">
+    <div class="section-header">
+        <span class="section-badge">Real-World</span>
+        <h2>🤖 Performa Real-World</h2>
+        <p class="section-desc">Analisis dari 177 interaksi terekam di robot_history.log (9-11 Maret 2026)</p>
+    </div>
+
+    <div class="stat-grid four">
+        <div class="stat-card mini" style="--accent: #60a5fa;">
+            <div class="stat-value" data-count="177">0</div>
+            <div class="stat-label">Total Interaksi</div>
+        </div>
+        <div class="stat-card mini" style="--accent: #34d399;">
+            <div class="stat-value" data-count="120">0</div>
+            <div class="stat-label">Voice Commands</div>
+        </div>
+        <div class="stat-card mini" style="--accent: #a78bfa;">
+            <div class="stat-value" data-count="57">0</div>
+            <div class="stat-label">Gesture Commands</div>
+        </div>
+        <div class="stat-card mini" style="--accent: #fbbf24;">
+            <div class="stat-value" data-count="100">0</div>
+            <div class="stat-label">% Gesture Accuracy</div>
+        </div>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card chart-card">
+            <h3>Distribusi Command Tereksekusi</h3>
+            <canvas id="chart-rw-commands"></canvas>
+        </div>
+        <div class="glass-card chart-card">
+            <h3>Sumber Interaksi</h3>
+            <canvas id="chart-rw-source"></canvas>
+        </div>
+    </div>
+
+    <div class="two-col">
+        <div class="glass-card">
+            <h3>🎯 Gesture Recognition (Real-World)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Gestur</th><th>Aksi</th><th>Akurasi</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>☝️ pointing</td><td><code>FORWARD</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                        <tr><td>✊ fist</td><td><code>BACKWARD</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                        <tr><td>🖐️ open_palm</td><td><code>STOP</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                        <tr><td>👉 thumb_right</td><td><code>RIGHT</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                        <tr><td>👈 thumb_left</td><td><code>LEFT</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                        <tr><td>👍 thumbs_up</td><td><code>NONE</code></td><td><span class="status-pill excellent">100%</span></td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="glass-card">
+            <h3>📸 Deteksi Objek YOLO (Real-World)</h3>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Objek</th><th>Frekuensi</th><th>Confidence</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr><td>person</td><td><div class="bar-cell"><div class="bar" style="width:95%"></div>95%</div></td><td class="mono">0.74–0.95</td></tr>
+                        <tr><td>cell phone</td><td><div class="bar-cell"><div class="bar" style="width:40%"></div>40%</div></td><td class="mono">0.45–0.94</td></tr>
+                        <tr><td>cup</td><td><div class="bar-cell"><div class="bar" style="width:25%"></div>25%</div></td><td class="mono">0.48–0.90</td></tr>
+                        <tr><td>bottle</td><td><div class="bar-cell"><div class="bar" style="width:15%"></div>15%</div></td><td class="mono">0.48–0.57</td></tr>
+                        <tr><td>chair</td><td><div class="bar-cell"><div class="bar" style="width:18%"></div>18%</div></td><td class="mono">0.52–0.77</td></tr>
+                        <tr><td>laptop</td><td><div class="bar-cell"><div class="bar" style="width:8%"></div>8%</div></td><td class="mono">0.55–0.77</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Issues -->
+    <div class="glass-card">
+        <h3>🐛 Isu yang Terdeteksi di Log</h3>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Isu</th><th>Contoh</th><th>Frekuensi</th><th>Severity</th></tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>Template response leak</td>
+                        <td class="mono" style="font-size:.75rem">"Your natural spoken response here..."</td>
+                        <td>3×</td>
+                        <td><span class="status-pill warning">Medium</span></td>
+                    </tr>
+                    <tr>
+                        <td>False positive object</td>
+                        <td class="mono" style="font-size:.75rem">toothbrush, wine glass, donut</td>
+                        <td>Sesekali</td>
+                        <td><span class="status-pill fair">Low</span></td>
+                    </tr>
+                    <tr>
+                        <td>STT transcription error</td>
+                        <td class="mono" style="font-size:.75rem">"oh, we need to person" → salah parse</td>
+                        <td>~15%</td>
+                        <td><span class="status-pill warning">Medium</span></td>
+                    </tr>
+                    <tr>
+                        <td>XML tag leak di response</td>
+                        <td class="mono" style="font-size:.75rem">&lt;command&gt;FORWARD&lt;/command&gt; di text</td>
+                        <td>5×</td>
+                        <td><span class="status-pill fair">Low</span></td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+<!-- ==================== MODEL FILES ==================== -->
+<section id="files" class="section">
+    <div class="section-header">
+        <span class="section-badge">Assets</span>
+        <h2>📦 Model Files Summary</h2>
+    </div>
+    <div class="glass-card">
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr><th>Model</th><th>File / Path</th><th>Ukuran</th><th>Tipe</th></tr>
+                </thead>
+                <tbody>
+                    <tr><td>YOLO11n Base</td><td class="mono">yolo11n.pt</td><td class="mono">5.6 MB</td><td><span class="tag sm">weights</span></td></tr>
+                    <tr><td>YOLO11n Finetuned</td><td class="mono">yolo11n-finetuned.pt</td><td class="mono">5.5 MB</td><td><span class="tag sm">weights</span></td></tr>
+                    <tr><td>YOLO11n Campus</td><td class="mono">yolo11n-campus.pt</td><td class="mono">5.5 MB</td><td><span class="tag sm">weights</span></td></tr>
+                    <tr><td>YOLO11n Gestures</td><td class="mono">yolo11n-gestures.pt</td><td class="mono">5.5 MB</td><td><span class="tag sm">weights</span></td></tr>
+                    <tr><td>YOLO26n</td><td class="mono">yolo26n.pt</td><td class="mono">5.5 MB</td><td><span class="tag sm">weights</span></td></tr>
+                    <tr><td>Whisper LoRA</td><td class="mono">whisper-finetuned-best/</td><td class="mono">3.4 MB</td><td><span class="tag sm">adapter</span></td></tr>
+                    <tr><td>LLM LoRA</td><td class="mono">llm-finetuned-adapter/</td><td class="mono">46.4 MB</td><td><span class="tag sm">adapter</span></td></tr>
+                    <tr><td>MediaPipe Hand</td><td class="mono">hand_landmarker.task</td><td class="mono">7.8 MB</td><td><span class="tag sm">task</span></td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+
+</main>
+
+<footer>
+    <p>Echo — Context-Aware Interactive Robot Assistant &nbsp;·&nbsp; Dashboard generated from actual training runs & 177 robot interactions</p>
+</footer>
+
+<script src="script.js"></script>
+</body>
+</html>
