@@ -1,42 +1,64 @@
 import cv2
+import requests
 import torch
 import numpy as np
 import threading
 import queue
 import time
 import re
+import random
 import logging
 from logging.handlers import RotatingFileHandler
 import webrtcvad
 import mediapipe as mp
-import pyaudio
 from openwakeword.model import Model as WakeWordModel
 from ultralytics import YOLO
+from peft import PeftModel
 from transformers import (
     AutoModelForCausalLM,
     AutoTokenizer,
-    AutoModelForSpeechSeq2Seq,
+    WhisperForConditionalGeneration,
     AutoProcessor,
     BitsAndBytesConfig,
 )
-import sounddevice as sd
-from piper.voice import PiperVoice
 from colorama import Fore, Style, init
 
 init(autoreset=True)
 
 # --- CONFIGURATION ---
 VISION_MODEL_PATH     = "robot-assistant/models/yolo11n.pt"
-WHISPER_MODEL_PATH    = "robot-assistant/models/whisper-finetuned-best"
+WHISPER_BASE_MODEL    = "openai/whisper-medium"
+WHISPER_ADAPTER_PATH  = "robot-assistant/models/whisper-finetuned-best"
 # FIX 1: Use base instruction-tuned model directly — LoRA adapter removed.
 # Rationale: 100-step fine-tune on a small dataset degrades instruction-following
 # of the base model rather than improving it. The base Llama-3.2-3B-Instruct is
 # more reliably aligned with our strict XML prompt format.
 LLM_BASE_MODEL        = "unsloth/Llama-3.2-3B-Instruct-bnb-4bit"
-JARVIS_VOICE_MODEL    = "robot-assistant/voices/jarvis/en/en_GB/jarvis/high/jarvis-high.onnx"
-JARVIS_VOICE_CONFIG   = "robot-assistant/voices/jarvis/en/en_GB/jarvis/high/jarvis-high.onnx.json"
 HAND_LANDMARKER_PATH  = "robot-assistant/models/hand_landmarker.task"
 YOLO_CONF_THRESHOLD   = 0.45
+
+# --- RASPBERRY PI ROBOT API ---
+RPI_BASE_URL          = "http://192.168.137.155:5000"
+RPI_VIDEO_STREAM      = f"{RPI_BASE_URL}/video_feed"
+RPI_AUDIO_STREAM      = f"{RPI_BASE_URL}/audio_feed"
+RPI_SPEAK_URL         = f"{RPI_BASE_URL}/speak"
+RPI_MOVE_URL          = f"{RPI_BASE_URL}/gerak"
+RPI_HTTP_TIMEOUT      = 1.5  # seconds — prevent main loop freeze on network drop
+
+# Mapping from script commands → RPi API command values
+COMMAND_TO_RPI = {
+    "FORWARD": "F", "BACKWARD": "B",
+    "LEFT": "L",    "RIGHT": "R",
+    "STOP": "S",    "NONE": None,
+}
+
+# --- SERVO (Camera Pan) API ---
+RPI_SERVO_URL  = f"{RPI_BASE_URL}/kamera"
+RPI_EYES_URL   = f"{RPI_BASE_URL}/eyes"
+SERVO_COMMANDS = {"left": "kiri", "center": "tengah", "right": "kanan"}
+
+# Wake word greeting — spoken immediately after "Echo" is detected
+WAKE_GREETING = "Hi, Echo here. What kind of help do you need today?"
 
 VALID_COMMANDS = {"FORWARD", "BACKWARD", "LEFT", "RIGHT", "STOP", "NONE"}
 
@@ -173,17 +195,117 @@ class GestureDetector:
 
 
 # ---------------------------------------------------------------------------
+# RemoteAudioStream — reads PCM audio from RPi HTTP stream
+# ---------------------------------------------------------------------------
+class RemoteAudioStream:
+    """
+    Connects to an HTTP endpoint that streams raw PCM audio (16-bit, 16kHz, mono)
+    and buffers it for consumption by wake word detection and VAD recording.
+
+    Design follows ThreadedVideoCapture: a daemon thread reads continuously,
+    and consumers call read() to pull audio chunks on demand.
+    """
+
+    def __init__(self, url, sample_rate=16000, reconnect_delay=2.0):
+        self.url = url
+        self.sample_rate = sample_rate
+        self.reconnect_delay = reconnect_delay
+        self._buffer = bytearray()
+        self._lock = threading.Lock()
+        self._running = True
+        self._connected = threading.Event()
+        self._thread = threading.Thread(target=self._reader, daemon=True)
+        self._thread.start()
+
+        # Wait for initial connection (up to 10s, matching video pattern)
+        if not self._connected.wait(timeout=10):
+            print(f"{Fore.RED}[AUDIO STREAM]{Style.RESET_ALL} "
+                  f"Warning: no audio connection in 10s — retrying in background")
+
+    def _reader(self):
+        """Background thread: continuously reads audio bytes from RPi HTTP stream."""
+        while self._running:
+            try:
+                print(f"{Fore.YELLOW}[AUDIO STREAM]{Style.RESET_ALL} "
+                      f"Connecting to {self.url}...")
+                resp = requests.get(self.url, stream=True, timeout=10)
+                resp.raise_for_status()
+                self._connected.set()
+                print(f"{Fore.GREEN}[AUDIO STREAM]{Style.RESET_ALL} Connected.")
+
+                # chunk_size=2560 = 1280 samples * 2 bytes = 80ms of audio
+                for chunk in resp.iter_content(chunk_size=2560):
+                    if not self._running:
+                        break
+                    if chunk:
+                        with self._lock:
+                            self._buffer.extend(chunk)
+                            # Cap buffer at 5 seconds to prevent unbounded growth
+                            max_bytes = self.sample_rate * 2 * 5
+                            if len(self._buffer) > max_bytes:
+                                self._buffer = self._buffer[-max_bytes:]
+
+            except requests.exceptions.ConnectionError:
+                self._connected.clear()
+                print(f"{Fore.RED}[AUDIO STREAM]{Style.RESET_ALL} "
+                      f"Connection lost — retrying in {self.reconnect_delay}s")
+            except requests.exceptions.Timeout:
+                self._connected.clear()
+                print(f"{Fore.RED}[AUDIO STREAM]{Style.RESET_ALL} "
+                      f"Connection timeout — retrying in {self.reconnect_delay}s")
+            except Exception as e:
+                self._connected.clear()
+                print(f"{Fore.RED}[AUDIO STREAM]{Style.RESET_ALL} "
+                      f"Stream error: {e} — retrying in {self.reconnect_delay}s")
+
+            if self._running:
+                time.sleep(self.reconnect_delay)
+
+    def read(self, num_samples):
+        """
+        Read exactly num_samples int16 samples from the buffer.
+        Blocks until enough data is available or stream is stopped.
+        Returns np.ndarray of dtype int16, or empty array if stopped.
+        """
+        num_bytes = num_samples * 2  # int16 = 2 bytes per sample
+        while self._running:
+            with self._lock:
+                if len(self._buffer) >= num_bytes:
+                    data = bytes(self._buffer[:num_bytes])
+                    del self._buffer[:num_bytes]
+                    return np.frombuffer(data, dtype=np.int16)
+            time.sleep(0.005)  # 5ms poll
+        return np.array([], dtype=np.int16)
+
+    def flush(self):
+        """Discard all buffered audio (call when switching from wake word to VAD)."""
+        with self._lock:
+            self._buffer.clear()
+
+    def is_connected(self):
+        return self._connected.is_set()
+
+    def stop(self):
+        self._running = False
+        if self._thread.is_alive():
+            self._thread.join(timeout=3)
+
+
+# ---------------------------------------------------------------------------
 # WakeWordListener
 # ---------------------------------------------------------------------------
 class WakeWordListener:
-    def __init__(self, sensitivity=0.5):
+    def __init__(self, audio_stream, sensitivity=0.3, debug=True):
+        self.audio_stream = audio_stream
         self.oww = WakeWordModel(
-            wakeword_models=["hey_jarvis"],
+            wakeword_models=["alexa"],
             inference_framework="onnx"
         )
         self.sensitivity  = sensitivity
+        self.debug        = debug
         self._activated   = threading.Event()
         self._running     = False
+        self._paused      = threading.Event()  # when SET, listener is paused
         self._thread      = None
 
     def start(self):
@@ -194,29 +316,101 @@ class WakeWordListener:
     def stop(self):
         self._running = False
 
+    def pause(self):
+        """Pause detection (e.g. while robot is speaking/listening)."""
+        self._paused.set()
+        self.oww.reset()  # clear any partial activations
+
+    def resume(self):
+        """Resume detection."""
+        self.oww.reset()  # clear any buffered audio from paused period
+        self._paused.clear()
+
     def _listen_loop(self):
-        pa  = pyaudio.PyAudio()
-        mic = pa.open(rate=16000, channels=1, format=pyaudio.paInt16,
-                      input=True, frames_per_buffer=1280)
-        while self._running:
-            chunk = np.frombuffer(mic.read(1280, exception_on_overflow=False), dtype=np.int16)
-            preds = self.oww.predict(chunk)
-            for model_name, score in preds.items():
-                if score > self.sensitivity:
-                    print(f"\n{Fore.GREEN}{Style.BRIGHT}[WAKE]{Style.RESET_ALL} "
-                          f"'{model_name}' detected! (score: {score:.2f})")
-                    self._activated.set()
-                    self.oww.reset()
-                    time.sleep(0.3)
-        mic.stop_stream()
-        mic.close()
-        pa.terminate()
+        try:
+            print(f"{Fore.YELLOW}[WAKE]{Style.RESET_ALL} Waiting for remote audio stream...")
+            if not self.audio_stream.is_connected():
+                self.audio_stream._connected.wait(timeout=30)
+            print(f"{Fore.GREEN}[WAKE]{Style.RESET_ALL} Listener active — say 'Echo' to activate.")
+
+            while self._running:
+                try:
+                    chunk = self.audio_stream.read(1280)
+                    if chunk.size == 0:
+                        break  # stream stopped
+                    # Skip prediction while paused (robot is speaking/listening)
+                    if self._paused.is_set():
+                        continue
+                    preds = self.oww.predict(chunk)
+                    for model_name, score in preds.items():
+                        # Debug: show near-miss scores so user can calibrate
+                        if self.debug and score > 0.1:
+                            print(f"  [WAKE DEBUG] Echo: {score:.3f}"
+                                  f" (threshold: {self.sensitivity})")
+                        if score > self.sensitivity:
+                            print(f"\n{Fore.GREEN}{Style.BRIGHT}[WAKE]{Style.RESET_ALL} "
+                                  f"Echo detected! (score: {score:.2f})")
+                            self._activated.set()
+                            self.oww.reset()
+                            time.sleep(0.3)
+                except Exception as e:
+                    print(f"{Fore.RED}[WAKE ERROR]{Style.RESET_ALL} Error reading audio: {e}")
+                    time.sleep(1)
+        except Exception as e:
+            print(f"{Fore.RED}[WAKE ERROR]{Style.RESET_ALL} Could not start wake word listener: {e}")
+        finally:
+            print(f"{Fore.YELLOW}[WAKE]{Style.RESET_ALL} Listener thread stopped.")
 
     def check_activated(self):
         if self._activated.is_set():
             self._activated.clear()
             return True
         return False
+
+
+# ---------------------------------------------------------------------------
+# ThreadedVideoCapture — always returns the LATEST frame (no buffer delay)
+# ---------------------------------------------------------------------------
+class ThreadedVideoCapture:
+    """Reads MJPEG stream in a background thread to eliminate latency."""
+
+    def __init__(self, src):
+        self.cap = cv2.VideoCapture(src)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        self._lock = threading.Lock()
+        self._frame = None
+        self._ret = False
+        self._running = True
+        self._thread = threading.Thread(target=self._reader, daemon=True)
+        self._thread.start()
+        # Wait for first frame (up to 10s)
+        for _ in range(100):
+            if self._ret:
+                break
+            time.sleep(0.1)
+        if not self._ret:
+            print(f"{Fore.RED}[VIDEO]{Style.RESET_ALL} Warning: no frame received in 10s")
+
+    def _reader(self):
+        while self._running:
+            ret, frame = self.cap.read()
+            with self._lock:
+                self._ret = ret
+                self._frame = frame
+
+    def read(self):
+        with self._lock:
+            if self._frame is not None:
+                return self._ret, self._frame.copy()
+            return False, None
+
+    def isOpened(self):
+        return self.cap.isOpened()
+
+    def stop(self):
+        self._running = False
+        self._thread.join(timeout=2)
+        self.cap.release()
 
 
 # ---------------------------------------------------------------------------
@@ -238,18 +432,18 @@ class EchoRobot:
         print("Loading Vision Module (YOLO)...")
         self.vision_model = YOLO(VISION_MODEL_PATH)
 
-        # 2. STT
-        print("Loading Audio Module (Whisper)...")
-        self.stt_model = AutoModelForSpeechSeq2Seq.from_pretrained(
-            WHISPER_MODEL_PATH,
-            dtype=torch.float16,
+        # 2. STT — Whisper-medium on CPU (same accuracy, frees VRAM for LLM)
+        print("Loading Audio Module (Whisper-medium on CPU)...")
+        self.stt_device = "cpu"
+        self.stt_model = WhisperForConditionalGeneration.from_pretrained(
+            WHISPER_BASE_MODEL,
+            torch_dtype=torch.float32,
             low_cpu_mem_usage=True,
-            use_safetensors=True,
-        ).to(self.device)
-        self.stt_processor = AutoProcessor.from_pretrained(WHISPER_MODEL_PATH)
+        )  # stays on CPU
+        self.stt_processor = AutoProcessor.from_pretrained(WHISPER_BASE_MODEL)
 
-        # 3. LLM — base model only, no LoRA adapter
-        print("Loading Brain Module (Llama 3.2 3B — base, no LoRA)...")
+        # 3. LLM — 3B model on GPU for conversation + commands
+        print("Loading Brain Module (Llama 3.2 3B on GPU)...")
         self.llm_model = AutoModelForCausalLM.from_pretrained(
             LLM_BASE_MODEL,
             device_map="auto",
@@ -262,18 +456,31 @@ class EchoRobot:
         print("Loading Gesture Module (MediaPipe)...")
         self.gesture_detector = GestureDetector()
 
-        # 5. Wake word
-        print("Loading Wake Word Module (openwakeword)...")
-        self.wakeword = WakeWordListener(sensitivity=0.5)
+        # 5. Remote audio stream (from RPi USB webcam mic)
+        print("Connecting to Remote Audio Stream (RPi mic)...")
+        self.audio_stream = RemoteAudioStream(RPI_AUDIO_STREAM)
 
-        # 6. TTS — loaded once to avoid ONNX reload penalty per utterance
-        print("Loading TTS Voice (Piper)...")
-        self.tts_voice = PiperVoice.load(JARVIS_VOICE_MODEL, config_path=JARVIS_VOICE_CONFIG)
+        # 6. Wake word (uses remote audio stream)
+        print("Loading Wake Word Module (openwakeword)...")
+        self.wakeword = WakeWordListener(
+            audio_stream=self.audio_stream,
+            sensitivity=0.4,
+            debug=True
+        )
 
         # 7. Threading
         self.audio_trigger  = queue.Queue()
         self.response_queue = queue.Queue()
         self.robot_state    = "IDLE"
+        self._palm_greeted   = False   # greeting triggered by open palm
+        self._palm_lost_time = None    # timestamp when palm was last lost
+        self._greet_cooldown = 0.0     # time.time() when greeting cooldown expires
+        self._PALM_LOST_GRACE  = 3.0   # seconds before resetting (anti-flicker)
+        self._GREET_COOLDOWN_S = 10.0  # seconds between auto-greetings
+        self._last_servo_cmd   = ""    # last servo direction sent
+        self._last_servo_time  = 0.0   # debounce servo commands
+        self._person_cx        = None  # person center-x pixel for servo tracking
+        self._patrol_interrupt  = False # flag to cancel patrol mid-sequence
 
         # 8. Rotating logger
         log_handler = RotatingFileHandler(
@@ -316,12 +523,17 @@ class EchoRobot:
         h, w    = frame.shape[:2]
         results = self.vision_model(frame, conf=YOLO_CONF_THRESHOLD, verbose=False)
         items   = []
+        self._person_cx = None  # reset each frame
 
         for r in results:
             for box, cls, conf in zip(r.boxes.xyxy, r.boxes.cls, r.boxes.conf):
                 name = self.vision_model.names[int(cls)]
                 x1, y1, x2, y2 = box.tolist()
                 cx = (x1 + x2) / 2
+
+                # Store person center-x for servo tracking
+                if name == "person" and self._person_cx is None:
+                    self._person_cx = cx
 
                 h_pos = "left" if cx < w * 0.33 else ("center" if cx < w * 0.66 else "right")
 
@@ -345,39 +557,56 @@ class EchoRobot:
     # ------------------------------------------------------------------
     # Audio — VAD recording
     # ------------------------------------------------------------------
-    def record_with_vad(self, sample_rate=16000, silence_threshold=1.5, max_duration=8):
-        vad            = webrtcvad.Vad(2)
+    def record_with_vad(self, sample_rate=16000, silence_threshold=2.5, max_duration=8):
+        vad            = webrtcvad.Vad(3)  # aggressiveness 3 = strongly reject noise
         chunk_duration = 0.03
         chunk_size     = int(sample_rate * chunk_duration)
         frames         = []
+        speech_frames  = 0   # count actual speech frames (not silence)
         silence_chunks = 0
         max_silence    = int(silence_threshold / chunk_duration)
         max_chunks     = int(max_duration / chunk_duration)
         speaking       = False
+        min_speech     = int(0.5 / chunk_duration)  # require at least 0.5s of speech
 
         print(f"\n{Fore.CYAN}[LISTENING]{Style.RESET_ALL} Speak now... "
               f"(auto-stops after {silence_threshold}s silence, max {max_duration}s)")
 
-        try:
-            with sd.InputStream(samplerate=sample_rate, channels=1, dtype='int16') as stream:
-                while len(frames) < max_chunks:
-                    chunk, _    = stream.read(chunk_size)
-                    chunk_bytes = chunk.tobytes()
-                    is_speech   = vad.is_speech(chunk_bytes, sample_rate)
+        # Tell RPi to show listening eyes
+        self.send_eye_state("listening")
 
-                    if is_speech:
-                        speaking       = True
-                        silence_chunks = 0
-                        frames.append(chunk)
-                    elif speaking:
-                        silence_chunks += 1
-                        frames.append(chunk)
-                        if silence_chunks > max_silence:
-                            print(f"{Fore.GREEN}[VAD]{Style.RESET_ALL} "
-                                  f"Speech ended ({len(frames) * chunk_duration:.1f}s captured)")
-                            break
+        # Flush stale buffered audio so VAD starts with fresh input
+        self.audio_stream.flush()
+
+        try:
+            while len(frames) < max_chunks:
+                chunk = self.audio_stream.read(chunk_size)
+                if chunk.size == 0:
+                    break  # stream stopped
+
+                chunk_bytes = chunk.tobytes()
+                is_speech   = vad.is_speech(chunk_bytes, sample_rate)
+
+                if is_speech:
+                    speaking       = True
+                    silence_chunks = 0
+                    speech_frames += 1
+                    frames.append(chunk)
+                elif speaking:
+                    silence_chunks += 1
+                    frames.append(chunk)
+                    if silence_chunks > max_silence:
+                        print(f"{Fore.GREEN}[VAD]{Style.RESET_ALL} "
+                              f"Speech ended ({len(frames) * chunk_duration:.1f}s captured)")
+                        break
         except Exception as e:
             print(f"{Fore.RED}[VAD ERROR]{Style.RESET_ALL} Recording failed: {e}")
+            return np.array([], dtype=np.float32)
+
+        # Reject if too little actual speech (noise spikes)
+        if speech_frames < min_speech:
+            print(f"{Fore.YELLOW}[VAD]{Style.RESET_ALL} Too short "
+                  f"({speech_frames * chunk_duration:.1f}s speech) — ignoring noise.")
             return np.array([], dtype=np.float32)
 
         if not frames:
@@ -537,8 +766,52 @@ class EchoRobot:
                   f"Command '{command}' blocked — no movement keyword in transcript.")
             command = "NONE"
 
-        intent = "QUERY"
+        # Layer 3 — direct keyword override: if user clearly said a movement
+        # command but the 3B LLM hallucinated a wrong one, fix it.
+        # This is the final arbiter — user's words always win.
+        if self._contains_movement_intent(transcript):
+            direct_cmd = self._extract_direct_command(transcript)
+            if direct_cmd and direct_cmd != command:
+                print(f"{Fore.YELLOW}[CMD OVERRIDE]{Style.RESET_ALL} "
+                      f"LLM said '{command}' but user clearly said '{direct_cmd}' → overriding")
+                command = direct_cmd
+
+        intent = "COMMAND" if command != "NONE" else "QUERY"
         return intent, response_text, command
+
+    def _contains_movement_intent(self, transcript: str) -> bool:
+        """Check if transcript contains any movement-related keywords."""
+        text_lower = transcript.lower()
+        return any(word in text_lower for word in MOVEMENT_TRIGGER_WORDS)
+
+    def _extract_direct_command(self, transcript: str):
+        """
+        Directly extract movement command from user's words.
+        This bypasses the LLM entirely — user's words are the final arbiter.
+        Returns the command string or None if no clear match.
+        """
+        t = transcript.lower()
+        # Order matters: check most specific phrases first
+        if "move forward" in t or "go forward" in t or "advance" in t:
+            return "FORWARD"
+        if "move back" in t or "go back" in t or "reverse" in t or "retreat" in t:
+            return "BACKWARD"
+        if "turn left" in t or "go left" in t:
+            return "LEFT"
+        if "turn right" in t or "go right" in t:
+            return "RIGHT"
+        if "stop" in t or "halt" in t:
+            return "STOP"
+        # Single-word fallbacks (less specific)
+        if "forward" in t:
+            return "FORWARD"
+        if "backward" in t or "back" in t:
+            return "BACKWARD"
+        if "left" in t:
+            return "LEFT"
+        if "right" in t:
+            return "RIGHT"
+        return None
 
     # ------------------------------------------------------------------
     # TTS
@@ -566,6 +839,23 @@ class EchoRobot:
         result = re.sub(r'\s+', ' ', ' '.join(lines)).strip()
         return "" if re.match(r'^\d+$', result) else result
 
+    def _play_greeting(self):
+        """Play the wake word greeting via RPi Bluetooth speaker (blocks until done)."""
+        try:
+            # Use clean text for consistency
+            clean_text = self._clean_speech_text(WAKE_GREETING)
+            print(f"{Fore.CYAN}{Style.BRIGHT}[ECHO]{Style.RESET_ALL} {clean_text}")
+            
+            # Small delay to ensure RPi audio subsystem is ready
+            time.sleep(0.1)
+            
+            resp = requests.post(RPI_SPEAK_URL, json={"text": clean_text}, timeout=30)
+            if resp.status_code != 200:
+                print(f"{Fore.RED}[TTS ERROR] Greeting returned status {resp.status_code}{Style.RESET_ALL}")
+                
+        except Exception as e:
+            print(f"[TTS ERROR] Greeting failed: {e}")
+
     def speak_async(self, text):
         clean_text = self._clean_speech_text(text)
         if not clean_text:
@@ -573,16 +863,23 @@ class EchoRobot:
 
         def _speak():
             try:
+                self.wakeword.pause()  # prevent self-triggering
                 print(f"{Fore.BLUE}{Style.BRIGHT}[🔊 SPEAKING]{Style.RESET_ALL} {clean_text}")
-                audio_bytes = b''
-                for chunk in self.tts_voice.synthesize(clean_text):
-                    audio_bytes += chunk.audio_int16_bytes
-                if audio_bytes:
-                    audio_data = np.frombuffer(audio_bytes, dtype=np.int16)
-                    sd.play(audio_data, samplerate=self.tts_voice.config.sample_rate)
-                    sd.wait()
+                resp = requests.post(RPI_SPEAK_URL, json={"text": clean_text}, timeout=30)
+                if resp.status_code != 200:
+                    print(f"{Fore.RED}[TTS ERROR]{Style.RESET_ALL} "
+                          f"RPi returned {resp.status_code}: {resp.text}")
+            except requests.exceptions.ConnectionError:
+                print(f"{Fore.RED}[TTS ERROR]{Style.RESET_ALL} "
+                      f"Cannot connect to RPi TTS at {RPI_SPEAK_URL}")
+            except requests.exceptions.Timeout:
+                print(f"{Fore.RED}[TTS ERROR]{Style.RESET_ALL} "
+                      f"RPi TTS timed out (>30s)")
             except Exception as e:
                 print(f"[TTS ERROR] Speech failed: {e}")
+            finally:
+                time.sleep(0.5)  # brief pause after RPi finishes playing
+                self.wakeword.resume()
 
         threading.Thread(target=_speak, daemon=True).start()
 
@@ -607,9 +904,60 @@ class EchoRobot:
             print(f"{Fore.YELLOW}[GESTURE]{Style.RESET_ALL} '{gesture}' — no mapping found.")
 
     def send_motor_command(self, command):
-        print(f"{Fore.MAGENTA}[MOTOR]{Style.RESET_ALL} >> {command} (simulated — ESP32 not connected)")
+        """Send movement command to RPi robot via HTTP (non-blocking)."""
+        rpi_cmd = COMMAND_TO_RPI.get(command)
+        if rpi_cmd is None:
+            return
 
-    # ------------------------------------------------------------------
+        def _send():
+            try:
+                url = f"{RPI_MOVE_URL}/{rpi_cmd}"
+                resp = requests.get(url, timeout=RPI_HTTP_TIMEOUT)
+                print(f"{Fore.MAGENTA}[MOTOR]{Style.RESET_ALL} >> {command} "
+                      f"({rpi_cmd}) → HTTP {resp.status_code}")
+            except requests.exceptions.Timeout:
+                print(f"{Fore.RED}[MOTOR TIMEOUT]{Style.RESET_ALL} "
+                      f"RPi unreachable for '{command}'")
+            except requests.exceptions.ConnectionError:
+                print(f"{Fore.RED}[MOTOR ERROR]{Style.RESET_ALL} "
+                      f"Cannot connect to RPi at {RPI_BASE_URL}")
+            except Exception as e:
+                print(f"{Fore.RED}[MOTOR ERROR]{Style.RESET_ALL} {e}")
+
+        threading.Thread(target=_send, daemon=True).start()
+
+    def send_servo_command(self, direction):
+        """Send servo pan command to RPi (non-blocking). direction: left/center/right"""
+        servo_cmd = SERVO_COMMANDS.get(direction)
+        if servo_cmd is None:
+            return
+
+        def _send():
+            try:
+                url = f"{RPI_SERVO_URL}/{servo_cmd}"
+                resp = requests.get(url, timeout=RPI_HTTP_TIMEOUT)
+                print(f"{Fore.CYAN}[SERVO]{Style.RESET_ALL} >> {direction} "
+                      f"({servo_cmd}) \u2192 HTTP {resp.status_code}")
+            except requests.exceptions.Timeout:
+                print(f"{Fore.RED}[SERVO TIMEOUT]{Style.RESET_ALL} "
+                      f"RPi unreachable for servo '{direction}'")
+            except requests.exceptions.ConnectionError:
+                print(f"{Fore.RED}[SERVO ERROR]{Style.RESET_ALL} "
+                      f"Cannot connect to RPi at {RPI_BASE_URL}")
+            except Exception as e:
+                print(f"{Fore.RED}[SERVO ERROR]{Style.RESET_ALL} {e}")
+
+        threading.Thread(target=_send, daemon=True).start()
+
+    def send_eye_state(self, state):
+        """Set RPi LCD eye state: idle, speaking, listening, sleep."""
+        def _send():
+            try:
+                url = f"{RPI_EYES_URL}/{state}"
+                requests.get(url, timeout=RPI_HTTP_TIMEOUT)
+            except Exception:
+                pass  # non-critical, don't spam logs
+        threading.Thread(target=_send, daemon=True).start()
     # Audio pipeline worker thread
     # ------------------------------------------------------------------
     def _audio_pipeline_worker(self):
@@ -620,10 +968,26 @@ class EchoRobot:
 
             try:
                 self.robot_state = "LISTENING"
+                self.wakeword.pause()  # pause wake word during recording
+
+                # Play greeting if triggered by wake word
+                if trigger_source == "wake_word":
+                    self._play_greeting()
+                    time.sleep(3.0)  # wait for BT speaker to finish
+                    self.audio_stream.flush()  # discard greeting echo from mic
+
+                # Wait for speaker audio to fully dissipate before recording
+                if trigger_source == "auto_detect":
+                    time.sleep(1.0)
+                    self.audio_stream.flush()
+
                 audio_data = self.record_with_vad()
 
                 if audio_data.size == 0:
                     self.robot_state = "IDLE"
+                    self.audio_stream.flush()
+                    time.sleep(1.0)  # cooldown before wake word resumes
+                    self.wakeword.resume()
                     continue
 
                 self.robot_state = "THINKING"
@@ -631,12 +995,12 @@ class EchoRobot:
 
                 input_features = self.stt_processor(
                     audio_data, sampling_rate=16000, return_tensors="pt"
-                ).input_features.to(self.device).to(torch.float16)
+                ).input_features.to(self.stt_device).to(torch.float32)
 
                 predicted_ids = self.stt_model.generate(
                     input_features,
                     attention_mask=torch.ones(input_features.shape[:2],
-                                             dtype=torch.long, device=self.device),
+                                             dtype=torch.long, device=self.stt_device),
                     language="en",
                     task="transcribe",
                     suppress_tokens=[],
@@ -648,6 +1012,29 @@ class EchoRobot:
 
                 if not transcript:
                     self.robot_state = "IDLE"
+                    self.audio_stream.flush()
+                    time.sleep(1.0)
+                    self.wakeword.resume()
+                    continue
+
+                # Filter out Whisper hallucination artifacts
+                # Detect [Music], [faint buzzing], (blank audio), (bell dings), etc.
+                if re.search(r'[\[\(].*[\]\)]', transcript):
+                    print(f"{Fore.YELLOW}[STT]{Style.RESET_ALL} Whisper artifact detected: '{transcript}', ignoring.")
+                    self.robot_state = "IDLE"
+                    self.audio_stream.flush()
+                    time.sleep(3.0)  # long cooldown to avoid re-triggering wake word
+                    self.wakeword.resume()
+                    continue
+
+                cleaned = re.sub(r'[_.]', ' ', transcript).strip().lower()
+                blank_patterns = {"blank audio", "silence", "you", "thank you",
+                                  "thanks for watching", "music", "applause",
+                                  "faint buzzing", "buzzing", "humming", ""}
+                if cleaned in blank_patterns or len(cleaned) <= 2:
+                    print(f"{Fore.YELLOW}[STT]{Style.RESET_ALL} Blank/noise detected, ignoring.")
+                    self.robot_state = "IDLE"
+                    self.wakeword.resume()
                     continue
 
                 print(f"\n{Fore.CYAN}{Style.BRIGHT}USER ({trigger_source}):{Style.RESET_ALL} {transcript}")
@@ -663,6 +1050,7 @@ class EchoRobot:
                 raw_output = self.query_brain(context_snapshot, user_input)
                 if raw_output is None:
                     self.robot_state = "IDLE"
+                    self.wakeword.resume()
                     continue
 
                 intent, resp_text, cmd_text = self.parse_llm_output(raw_output, transcript)
@@ -671,25 +1059,152 @@ class EchoRobot:
             except Exception as e:
                 print(f"{Fore.RED}[PIPELINE ERROR]{Style.RESET_ALL} {e}")
                 self.robot_state = "IDLE"
+                self.wakeword.resume()  # ensure listener resumes on error
+
+    # ------------------------------------------------------------------
+    # Sentinel patrol — periodic scanning when IDLE
+    # ------------------------------------------------------------------
+    def _sentinel_worker(self):
+        """Background thread: patrols area every 20-30s when robot is IDLE."""
+        while True:
+            # Wait 10 seconds before next patrol check
+            time.sleep(10)
+
+            # Only patrol if IDLE and no person detected
+            if self.robot_state != "IDLE" or self._person_cx is not None:
+                continue
+
+            self._patrol_interrupt = False
+            self.robot_state = "PATROLLING"
+            print(f"\n{Fore.CYAN}{Style.BRIGHT}[SENTINEL]{Style.RESET_ALL} "
+                  f"Starting patrol scan...")
+
+            try:
+                # --- Phase 1: Servo scan (camera head) ---
+                for direction in ["left", "center", "right", "center"]:
+                    if self._patrol_interrupt:
+                        break
+                    self.send_servo_command(direction)
+                    time.sleep(2.0)
+
+                # --- Phase 2: Body turn (tank tracks) ---
+                if not self._patrol_interrupt:
+                    # Turn left ~30deg (1s)
+                    self.send_motor_command("LEFT")
+                    time.sleep(1.0)
+                    self.send_motor_command("STOP")
+                    time.sleep(2.0)
+
+                if not self._patrol_interrupt:
+                    # Turn right ~60deg (2s) — passes center, ends right
+                    self.send_motor_command("RIGHT")
+                    time.sleep(2.0)
+                    self.send_motor_command("STOP")
+                    time.sleep(2.0)
+
+                if not self._patrol_interrupt:
+                    # Return to center ~30deg left (1s)
+                    self.send_motor_command("LEFT")
+                    time.sleep(1.0)
+                    self.send_motor_command("STOP")
+
+                # Reset servo to center
+                self.send_servo_command("center")
+                print(f"{Fore.CYAN}[SENTINEL]{Style.RESET_ALL} Patrol complete.")
+
+            except Exception as e:
+                print(f"{Fore.RED}[SENTINEL ERROR]{Style.RESET_ALL} {e}")
+                self.send_motor_command("STOP")
+            finally:
+                if self.robot_state == "PATROLLING":
+                    self.robot_state = "IDLE"
+
+    def _interrupt_patrol(self):
+        """Interrupt patrol immediately — called when person detected."""
+        if self.robot_state == "PATROLLING":
+            self._patrol_interrupt = True
+            self.send_motor_command("STOP")
+            self.send_servo_command("center")
+            self.robot_state = "IDLE"
+            print(f"{Fore.YELLOW}[SENTINEL]{Style.RESET_ALL} "
+                  f"Patrol interrupted — activity detected!")
 
     # ------------------------------------------------------------------
     # Main loop
     # ------------------------------------------------------------------
     def run(self):
-        cap = cv2.VideoCapture(0)
+        print(f"{Fore.CYAN}[VIDEO]{Style.RESET_ALL} Connecting to RPi stream: {RPI_VIDEO_STREAM}")
+        cap = ThreadedVideoCapture(RPI_VIDEO_STREAM)
         self.wakeword.start()
         audio_worker = threading.Thread(target=self._audio_pipeline_worker, daemon=True)
         audio_worker.start()
+        sentinel_worker = threading.Thread(target=self._sentinel_worker, daemon=True)
+        sentinel_worker.start()
+        print(f"{Fore.CYAN}[SENTINEL]{Style.RESET_ALL} Patrol mode active (every 20-30s)")
 
         while cap.isOpened():
             ret, frame = cap.read()
-            if not ret:
-                break
+            if not ret or frame is None:
+                time.sleep(0.01)
+                continue  # skip frame, don't quit — stream may reconnect
 
             # FIX 2: Write via the thread-safe setter.
             self.visual_context = self.get_visual_context(frame)
 
             gesture = self.gesture_detector.process_frame(frame)
+
+            # --- Open palm greeting (debounced) ---
+            if self.robot_state == "IDLE":
+                now = time.time()
+                if gesture == "open_palm":
+                    self._palm_lost_time = None
+                    if not self._palm_greeted and now > self._greet_cooldown:
+                        self.send_motor_command("STOP")
+                        self.speak_async("Hello! I see you. How can I help?")
+                        self._palm_greeted = True
+                        self._greet_cooldown = now + self._GREET_COOLDOWN_S
+                        self.robot_state = "SPEAKING"
+                        # Auto-open mic after greeting finishes (~7s delay for BT speaker)
+                        def _auto_listen():
+                            self.audio_stream.flush()  # discard any robot speech captured by mic
+                            self._set_idle()
+                            self.audio_trigger.put("auto_detect")
+                        threading.Timer(7.0, _auto_listen).start()
+                else:
+                    if self._palm_greeted:
+                        if self._palm_lost_time is None:
+                            self._palm_lost_time = now
+                        elif now - self._palm_lost_time > self._PALM_LOST_GRACE:
+                            self._palm_greeted = False
+                            self._palm_lost_time = None
+
+            # --- Interrupt patrol if person or hand detected ---
+            if self.robot_state == "PATROLLING":
+                if self._person_cx is not None or gesture != "none":
+                    self._interrupt_patrol()
+
+            # --- Servo tracking: follow person with wide dead zone ---
+            if self.robot_state == "IDLE":
+                now = time.time()
+                # Use stored person center-x from get_visual_context
+                if self._person_cx is not None:
+                    # Interrupt patrol if person detected
+                    self._interrupt_patrol()
+                    frame_w = frame.shape[1] if frame is not None else 640
+                    ratio = self._person_cx / frame_w
+                    # Wide dead zone: only move servo when person is far off center
+                    if ratio < 0.20:
+                        target_dir = "left"
+                    elif ratio > 0.80:
+                        target_dir = "right"
+                    else:
+                        target_dir = "center"
+                    # Debounce: 2s between commands, skip if same direction
+                    if (target_dir != self._last_servo_cmd
+                            and now - self._last_servo_time > 2.0):
+                        self.send_servo_command(target_dir)
+                        self._last_servo_cmd = target_dir
+                        self._last_servo_time = now
 
             if self.wakeword.check_activated() and self.robot_state == "IDLE":
                 self.audio_trigger.put("wake_word")
@@ -755,9 +1270,10 @@ class EchoRobot:
                     print(f"{Fore.YELLOW}[GESTURE]{Style.RESET_ALL} No gesture detected.")
 
         self.wakeword.stop()
+        self.audio_stream.stop()
         self.audio_trigger.put(None)
         self.gesture_detector.close()
-        cap.release()
+        cap.stop()
         cv2.destroyAllWindows()
 
     def _set_idle(self):

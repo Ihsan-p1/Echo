@@ -1,24 +1,46 @@
+# Python
 robot-env/
 __pycache__/
 *.py[cod]
 *$py.class
 .env
 
+# Model weights
 *.pt
 *.onnx
 *.onnx.json
 
+# Media files
 *.wav
 *.mp3
 *.jpg
 *.jpeg
 *.png
 
+# Project data & models
 robot-assistant/voices/
 robot-assistant/data/
 robot-assistant/models/
 runs/
 
+# Logs
 robot-assistant/logs/
+robot_history.log
 
+# Documentation (local only)
 Docs/
+documentation/
+PRESENTATION_REPORT.md
+
+# Temporary files
+tmp_*
+*.tmp
+*.log
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
