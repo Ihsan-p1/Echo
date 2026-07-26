@@ -239,3 +239,50 @@ class TestSTTFilter:
     ])
     def test_real_speech_passes(self, text):
         assert safety.is_stt_hallucination(text) is False
+
+
+# ---------------------------------------------------------------------------
+# Real robot_history.log replay — regression cases from production logs
+# ---------------------------------------------------------------------------
+class TestRealLogReplay:
+    """Replays the most problematic real scenarios captured in robot_history.log.
+
+    These are the concrete production failures the safety gate was built to stop,
+    ported from the original ad-hoc verification script so the coverage survives
+    against the real (imported) safety module.
+    """
+
+    def test_log5_hallucinated_table_and_chair(self):
+        # LLM invented "table" and "chair" that the camera never detected.
+        ctx = ["person (center, close, conf:0.90)"]
+        response = "I can see several objects here: table, chair, person."
+        raw = f"<response>{response}</response><command>NONE</command>"
+        _, _, cmd = safety.parse_llm_output(raw, "what is object in the camera?", ctx)
+        assert cmd == "NONE"
+        ok, hall = safety.validate_response_objects(response, ctx)
+        assert ok is False
+        assert "table" in hall and "chair" in hall
+
+    def test_log54_template_leak_blocked(self):
+        # Raw template placeholder leaked into the spoken response.
+        ctx = ["person (center, close, conf:0.84)"]
+        raw = ("<response>Your natural spoken response here. Always a complete sentence."
+               "</response><command>NONE</command>")
+        _, resp, cmd = safety.parse_llm_output(raw, "how are you today?", ctx)
+        assert cmd == "NONE"
+        assert resp == "I'm here to help. What would you like to know?"
+
+    def test_log44_spatial_context_not_a_command(self):
+        # LLM emitted LEFT from spatial phrasing; the user never asked to move.
+        ctx = ["cell phone (left, nearby, conf:0.86)", "person (center, close, conf:0.88)"]
+        raw = "<response>I can see the cell phone on my left.</response><command>LEFT</command>"
+        _, _, cmd = safety.parse_llm_output(raw, "how about the cell phone?", ctx)
+        assert cmd == "NONE"
+
+    def test_log149_go_in_greeting_is_not_movement(self):
+        # "hey, you go" must NOT be treated as a movement command.
+        ctx = ["person (center, close, conf:0.92)"]
+        raw = ("<response>You're pointing to the right, let's go that way."
+               "</response><command>FORWARD</command>")
+        _, _, cmd = safety.parse_llm_output(raw, "hey, you go", ctx)
+        assert cmd == "NONE"
