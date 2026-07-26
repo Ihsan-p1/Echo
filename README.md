@@ -1,90 +1,172 @@
 # Echo: Context-Aware Interactive Robot Assistant
 
-This repository contains the software stack for **Echo**, a context-aware interactive robot assistant. The system uses a hybrid laptop-RPi architecture: heavy AI inference runs on a CUDA-enabled laptop while a Raspberry Pi 4 handles real-time hardware control, camera streaming, and audio I/O over HTTP.
+[![CI](https://github.com/Ihsan-p1/Echo/actions/workflows/ci.yml/badge.svg)](https://github.com/Ihsan-p1/Echo/actions/workflows/ci.yml)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## Key Features
+Echo is a context-aware interactive robot assistant built on a **hybrid laptop–RPi
+architecture**: heavy AI inference runs on a CUDA-enabled laptop while a Raspberry Pi 4
+handles real-time hardware control, camera streaming, and audio I/O over HTTP.
 
-- **Wake Word Activation**: Background listening for "Echo" via `openwakeword`, streamed from RPi microphone.
-- **Threaded Architecture**: Separate threads for Vision, Wake Word, Audio Pipeline, and Sentinel Patrol — ensuring zero-lag gesture/vision processing.
-- **Remote Streaming**: MJPEG video and raw PCM audio streamed from RPi over HTTP with automatic reconnection.
-- **Spatial Vision**: Distance-aware object detection (Red/Yellow/Green bboxes based on proximity) with 3D-like positioning (left/center/right).
-- **Servo Tracking**: Automatic camera pan to follow detected persons using a wide dead-zone servo controller.
-- **VAD Recording**: Voice Activity Detection (`webrtcvad`, aggressiveness 3) with automatic silence cutoff and noise rejection.
-- **Multimodal Intent**: A unified LLM brain that parses voice + gesture input into structured XML `<response>` and `<command>`, with a 3-layer safety gate (structural validation, semantic keyword gate, direct keyword override).
-- **Sentinel Patrol**: Autonomous periodic scanning (servo sweep + body turn) when idle, interrupted instantly upon person/gesture detection.
-- **Palm Greeting**: Automatic greeting and mic activation when an open palm gesture is detected.
-- **State HUD**: Real-time on-screen status overlay (IDLE, LISTENING, THINKING, SPEAKING, PATROLLING).
+The system fuses **voice, vision, and gesture** into a single multimodal brain that
+produces structured intent — and, critically, guards every physical motor command behind
+a **three-layer safety gate** that is unit-tested in CI.
 
 ## System Architecture
 
-The project is distributed across two primary hardware components communicating over WiFi HTTP:
+```mermaid
+flowchart LR
+    subgraph RPi["Raspberry Pi 4 — Edge Controller (Flask HTTP API)"]
+        CAM[USB Webcam] -->|MJPEG /video_feed| NET
+        MIC[USB Mic] -->|PCM /audio_feed| NET
+        NET((WiFi HTTP))
+        NET -->|/gerak /kamera| MOT[Motors + Servo]
+        NET -->|/speak| SPK[Bluetooth Speaker]
+        NET -->|/eyes| EYE[LCD Eyes]
+    end
 
-### Laptop (AI Server)
-NVIDIA GPU (CUDA) for heavy inference:
+    subgraph Laptop["Laptop — AI Server (CUDA)"]
+        NET --> WAKE[Wake Word<br/>openwakeword]
+        NET --> VIS[Vision<br/>YOLOv11n]
+        NET --> GES[Gesture<br/>MediaPipe]
+        NET --> STT[STT<br/>Whisper-medium/CPU]
+        WAKE --> BRAIN
+        VIS --> BRAIN
+        GES --> BRAIN
+        STT --> BRAIN
+        BRAIN[LLM Brain<br/>Llama 3.2 3B via Ollama]
+        BRAIN --> GATE{{"Safety Gate<br/>3 layers"}}
+        GATE -->|validated command| NET
+    end
+```
+
+### Laptop (AI Server) — NVIDIA GPU (CUDA)
 - **Vision Engine**: YOLOv11n for real-time object detection with spatial context and distance estimation.
 - **Gesture Engine**: MediaPipe HandLandmarker for deterministic gesture recognition (open palm, pointing, fist, thumbs).
 - **STT (Speech-to-Text)**: Whisper-medium running on CPU to preserve GPU VRAM for the LLM.
-- **Brain (LLM)**: Llama 3.2 3B Instruct (4-bit quantized via `unsloth`) for structured intent parsing with XML output format.
-- **Wake Word**: `openwakeword` (ONNX) processing remote audio stream for "Echo" detection.
+- **Brain (LLM)**: Llama 3.2 3B Instruct served locally via **[Ollama](https://ollama.com)**, producing structured XML intent.
+- **Wake Word**: `openwakeword` (ONNX) processing the remote audio stream for "Echo" detection.
 
-### Raspberry Pi 4 (Edge Controller)
-Acts as the hardware bridge and sensor hub, exposing a Flask HTTP API:
-- **Video Stream**: MJPEG stream from USB webcam at `/video_feed`.
-- **Audio Stream**: Raw PCM 16kHz mono stream from USB mic at `/audio_feed`.
-- **TTS Output**: Text-to-speech via Bluetooth speaker at `/speak`.
-- **Motor Control**: Tank-track motor commands (Forward/Backward/Left/Right/Stop) at `/gerak/<cmd>`.
-- **Servo Control**: Camera pan servo (left/center/right) at `/kamera/<direction>`.
-- **Eye Display**: LCD eye state control (idle/speaking/listening/sleep) at `/eyes/<state>`.
+### Raspberry Pi 4 (Edge Controller) — Flask HTTP API
+| Endpoint | Purpose |
+|----------|---------|
+| `/video_feed` | MJPEG stream from USB webcam |
+| `/audio_feed` | Raw PCM 16 kHz mono stream from USB mic |
+| `/speak` | Text-to-speech via Bluetooth speaker |
+| `/gerak/<cmd>` | Tank-track motor commands (F/B/L/R/S) |
+| `/kamera/<dir>` | Camera pan servo (left/center/right) |
+| `/eyes/<state>` | LCD eye state (idle/speaking/listening/sleep) |
+
+> **A note on the LLM (engineering honesty).** The brain runs the **base** Llama 3.2 3B
+> Instruct model through Ollama. A LoRA fine-tune was attempted (see
+> `scripts/training/llm_finetune.py`) but **reverted** — the base instruct model produced
+> more reliable structured XML than the fine-tune, which over-fit to the small
+> instruction set. The fine-tuning tooling (`unsloth`) is therefore *not* a runtime
+> dependency; it lives in `requirements-train.txt` for reproducibility only.
+
+## Key Features
+
+- **Multimodal Intent** — a unified LLM brain parses voice + gesture into structured XML
+  `<response>`/`<command>`, gated by a 3-layer command validator.
+- **Wake Word Activation** — background listening for "Echo" via `openwakeword`, streamed from the RPi mic.
+- **Threaded Architecture** — separate threads for Vision, Wake Word, Audio Pipeline, and Sentinel Patrol for zero-lag processing.
+- **Spatial Vision** — distance-aware detection (Red/Yellow/Green bboxes by proximity) with left/center/right positioning.
+- **Servo Tracking** — automatic camera pan to follow a detected person via a wide dead-zone controller.
+- **VAD Recording** — Voice Activity Detection (`webrtcvad`, aggressiveness 3) with silence cutoff and noise rejection.
+- **Sentinel Patrol** — autonomous periodic scanning when idle, interrupted instantly on person/gesture detection.
+- **Palm Greeting** — automatic greeting + mic activation on an open-palm gesture.
+- **State HUD** — real-time on-screen status overlay (IDLE, LISTENING, THINKING, SPEAKING, PATROLLING).
+
+## The Safety Gate (why the AI can't run the motors by accident)
+
+`echo/brain/safety.py` is intentionally **dependency-free** (standard-library only — no
+torch, cv2, or mediapipe) so the logic that drives physical motors can be exhaustively
+unit-tested without a GPU. Every LLM output passes three layers before a motor moves:
+
+1. **Structural** — parse the XML `<response>`/`<command>`; anything that is not one of the
+   six valid commands becomes `NONE`.
+2. **Semantic** — a movement command is dropped to `NONE` unless the user's own transcript
+   actually contains a movement phrase (`"going"` never matches `"go"`).
+3. **Override** — when the transcript states a direct command, the user's words win over the LLM.
+
+These layers, plus template/hallucination/STT-noise filtering, are covered by **71 tests**
+that run in CI on every push.
 
 ## Project Structure
 
 ```
 Echo/
+├── echo/                       # Application package
+│   ├── __main__.py             # Entrypoint: `python -m echo`
+│   ├── config.py               # Environment-driven configuration (.env)
+│   ├── robot.py                # EchoRobot orchestrator (threaded main loop)
+│   ├── conversation.py         # Multi-turn conversation memory
+│   ├── rpi_client.py           # HTTP client for the RPi (motors/servo/eyes/speaker)
+│   ├── brain/
+│   │   ├── safety.py           # ★ Dependency-free command safety gate + parsing
+│   │   └── llm.py              # Ollama client + structured-intent prompting
+│   ├── vision/gesture.py       # MediaPipe gesture recognition
+│   ├── audio/                  # stream.py (remote PCM) + wakeword.py
+│   └── capture/video.py        # Threaded MJPEG capture
+├── tests/                      # pytest suite for the safety gate (no GPU needed)
 ├── scripts/
-│   ├── robot_control_v2.py      # Main orchestration script (all AI + control logic)
-│   ├── test_camera.py           # Camera test utility
-│   ├── test_wakeword.py         # Wake word detection test utility
-│   ├── evaluation/              # Model evaluation & testing scripts
-│   ├── training/                # Fine-tuning scripts (YOLO, Whisper, LLM)
-│   ├── setup/                   # Dataset download & environment setup
-│   └── utils/                   # Data generation & utility scripts
-├── dashboard/                   # Web-based AI model performance dashboard
-│   ├── index.html
-│   ├── script.js
-│   └── style.css
-├── robot-assistant/             # Runtime data (gitignored)
-│   ├── models/                  # Fine-tuned weights (YOLO, Whisper)
-│   ├── voices/                  # TTS voice models
-│   ├── data/                    # Training datasets
-│   └── logs/                    # Runtime logs
-└── README.md
+│   ├── robot_control_v2.py     # Backward-compatible launcher shim
+│   ├── training/               # Fine-tuning scripts (YOLO, Whisper, LLM)
+│   ├── evaluation/             # Model evaluation & testing
+│   ├── setup/                  # Dataset download & environment setup
+│   └── utils/                  # Data generation utilities
+├── dashboard/                  # Web-based model performance dashboard
+├── requirements.txt            # Runtime (inference) dependencies — pinned
+├── requirements-train.txt      # Fine-tuning / dataset tooling
+├── requirements-dev.txt        # Lint + test tooling (pytest, ruff)
+└── pyproject.toml              # Project metadata + ruff/pytest config
 ```
 
-## Installation & Usage
+## Installation
 
 ### Requirements
 - Python 3.10+
-- NVIDIA GPU with CUDA support (6GB+ VRAM recommended)
-- Raspberry Pi 4 running the Flask HTTP API server
+- NVIDIA GPU with CUDA 12.4 support (6 GB+ VRAM recommended)
+- [Ollama](https://ollama.com) running locally with the `llama3.2:3b` model (`ollama pull llama3.2:3b`)
+- A Raspberry Pi 4 running the Flask HTTP API server
 - Both devices on the same WiFi network
 
-### Configuration
-Update the RPi IP address in `scripts/robot_control_v2.py`:
-```python
-RPI_BASE_URL = "http://<your-rpi-ip>:5000"
+### Setup
+```bash
+python -m venv robot-env
+# Windows: .\robot-env\Scripts\activate   |   Linux/macOS: source robot-env/bin/activate
+pip install -r requirements.txt
 ```
+> The runtime pins a CUDA 12.4 build of PyTorch (served from an extra index URL declared in
+> `requirements.txt`). On a CPU-only machine, drop the `+cu124` local versions.
+
+### Configuration
+All deployment settings are read from a local `.env` file — **no source edits required**:
+```bash
+cp .env.example .env
+```
+Then edit `.env`:
+```dotenv
+RPI_IP=192.168.137.155        # your Raspberry Pi's IP on the WiFi network
+OLLAMA_MODEL=llama3.2:3b
+OLLAMA_BASE_URL=http://localhost:11434
+```
+See `.env.example` for the full list of overridable settings (model paths, thresholds, API keys).
 
 ### Launch
-```powershell
-# Activate environment and run
-.\robot-env\Scripts\python.exe scripts/robot_control_v2.py
+```bash
+python -m echo
+# or the legacy entrypoint:
+python scripts/robot_control_v2.py
 ```
 
 ### Controls
-- **Wake Word**: Say **"Echo"** to activate voice input.
-- **Manual Trigger**: Press `s` to force open the microphone.
-- **Gesture Mode**: Press `g` to snapshot current hand gesture into the brain.
-- **Quit**: Press `q` to exit.
+| Key / Action | Effect |
+|--------------|--------|
+| Say **"Echo"** | Activate voice input |
+| `s` | Force-open the microphone |
+| `g` | Snapshot current hand gesture into the brain |
+| `q` | Quit |
 
 ### Gesture Commands
 | Gesture | Action |
@@ -95,9 +177,24 @@ RPI_BASE_URL = "http://<your-rpi-ip>:5000"
 | Thumb Left | Turn Left |
 | Thumb Right | Turn Right |
 
-## Technical Details
+## Testing
 
-- **VRAM Usage**: ~2.5GB (LLM on GPU, Whisper on CPU to save VRAM).
+The safety gate is dependency-free, so the test suite runs in seconds **without** torch,
+CUDA, or a Raspberry Pi:
+
+```bash
+pip install -r requirements-dev.txt
+pytest          # 71 tests
+ruff check echo tests
+```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the same lint + test steps
+on every push and pull request.
+
+## Technical Notes
+- **VRAM usage**: ~2.5 GB (LLM on GPU, Whisper on CPU to save VRAM).
 - **STT**: Whisper-medium on CPU — higher accuracy than whisper-small, with VRAM freed for the LLM.
-- **LLM Safety**: 3-layer command validation — structural XML parsing, semantic keyword gate, and direct keyword override ensure the robot never executes unintended movement commands.
-- **Network Resilience**: All RPi HTTP calls use timeouts and automatic reconnection with graceful degradation.
+- **Network resilience**: all RPi HTTP calls use timeouts and automatic reconnection with graceful degradation.
+
+## License
+[MIT](LICENSE)

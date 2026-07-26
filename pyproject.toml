@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "echo-robot"
+version = "2.0.0"
+description = "Echo — context-aware multimodal interactive robot assistant (hybrid laptop/RPi)."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Ihsan-p1" }]
+keywords = ["robotics", "computer-vision", "llm", "speech-to-text", "multimodal"]
+# Runtime dependencies are pinned in requirements.txt (they include a CUDA-specific
+# torch build served from an extra index URL, which pyproject cannot express cleanly).
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["echo"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra -q"
+# Ensure the repo root (and therefore the `echo` package) is importable
+# regardless of how pytest is invoked (plain `pytest` or `python -m pytest`).
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+# The legacy monolith is superseded by the echo/ package; lint the package,
+# entrypoint, and tests. Training/eval scripts are exploratory and excluded.
+extend-exclude = ["robot-env", "scripts/training", "scripts/evaluation", "scripts/setup", "scripts/utils"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "B", "UP"]
+ignore = ["E501"]  # line length handled by formatter, not enforced hard

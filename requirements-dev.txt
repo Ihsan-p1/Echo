@@ -1,0 +1,8 @@
+# Echo — development tooling (linting + tests).
+#
+# Intentionally standalone: it does NOT pull in requirements.txt. The safety /
+# parsing logic under echo/brain/safety.py has no heavy dependencies (no torch,
+# cv2, or mediapipe), so the test suite and CI run in seconds on a plain runner.
+#   pip install -r requirements-dev.txt
+pytest==8.3.4
+ruff==0.8.6

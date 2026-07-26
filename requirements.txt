@@ -1,0 +1,36 @@
+# Echo — runtime dependencies (laptop AI server)
+# Python 3.10+ required.
+#
+# PyTorch is pinned to the CUDA 12.4 build; the extra index URL below serves the
+# +cu124 wheels. For a CPU-only machine, drop the "+cu124" local versions and
+# remove the --extra-index-url line (inference will be slow but functional).
+--extra-index-url https://download.pytorch.org/whl/cu124
+
+# --- Deep learning / inference ---
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124
+torchaudio==2.6.0+cu124
+transformers==5.3.0
+ultralytics==8.4.21
+faster-whisper==1.2.1
+onnxruntime==1.23.2
+openwakeword==0.6.0
+mediapipe==0.10.32
+
+# --- Audio I/O & speech ---
+sounddevice==0.5.5
+PyAudio==0.2.14
+webrtcvad==2.0.10
+piper-tts==1.4.1
+gTTS==2.5.4
+pyttsx3==2.99
+
+# --- Vision / numerics ---
+opencv-python==4.13.0.92
+numpy==2.2.6
+
+# --- Infra / config ---
+requests==2.32.5
+python-dotenv==1.2.2
+colorama==0.4.6
+PyYAML==6.0.3
