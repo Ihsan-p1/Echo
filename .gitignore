@@ -44,3 +44,9 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# AI assistant files, local only
+CLAUDE.md
+.claude/
+docs/superpowers/
+AUDIT.md
