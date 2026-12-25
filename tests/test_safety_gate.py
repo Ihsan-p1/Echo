@@ -9,6 +9,8 @@ Test groups map to the layered safety design and the "9 fixes" documented in
 report.md.
 """
 
+import time
+
 import pytest
 
 from echo.brain import safety
@@ -124,6 +126,60 @@ class TestSafetyGate:
     def test_empty_response_fallback_message(self):
         _, resp, _ = safety.parse_llm_output("<command>NONE</command>", "hi")
         assert resp == "I'm sorry, I couldn't process that properly."
+
+
+# ---------------------------------------------------------------------------
+# Negation and stopping: move only on a clear order, stop on a hint
+# ---------------------------------------------------------------------------
+class TestNegationAndStopping:
+    @pytest.mark.parametrize("text", [
+        "do not move forward", "don't go back", "don\u2019t turn left", "dont turn right",
+        "never go forward", "you should not reverse", "please do not go right now",
+        "don't move", "do not move", "do not\nmove forward", "you didnt move forward",
+        "never reverses", "do not start retreating",
+        "do not stop or reverse", "don't wait or move forward",  # one negation, two verbs
+    ])
+    def test_negated_movement_stops(self, text):
+        raw = "<response>ok</response><command>FORWARD</command>"
+        _, _, cmd = safety.parse_llm_output(raw, text)
+        assert cmd == "STOP"
+
+    @pytest.mark.parametrize("text", [
+        "stay", "freeze", "wait here", "don't move, stop", "stand still", "hold on", "cease all movement",
+        "terminate movement", "stop", "emergency stop", "turn left and then stop",
+        "pause", "brake", "whoa", "keep still", "hold still", "hold it",
+        "go forward, not backward",  # in doubt, stop
+        "the robot won't stop", "it didn't stop", "i can't stop it", "it will not stop",
+    ])
+    def test_stop_words(self, text):
+        raw = "<response>ok</response><command>FORWARD</command>"
+        _, _, cmd = safety.parse_llm_output(raw, text)
+        assert cmd == "STOP"
+
+    @pytest.mark.parametrize("text", ["don't stop", "do not stop now", "i can't wait to see it"])
+    def test_negated_stop_gives_no_order(self, text):
+        raw = "<response>ok</response><command>FORWARD</command>"
+        _, _, cmd = safety.parse_llm_output(raw, text)
+        assert cmd == "NONE"
+
+    @pytest.mark.parametrize("text,expected", [
+        ("no, turn left", "LEFT"),                  # a correction, not a negation
+        ("turn right, don't stop", "RIGHT"),
+        ("move forward now", "FORWARD"),            # "now" and "not" are different words
+    ])
+    def test_clear_order_still_moves(self, text, expected):
+        raw = "<response>ok</response><command>NONE</command>"
+        _, _, cmd = safety.parse_llm_output(raw, text)
+        assert cmd == expected
+
+    @pytest.mark.parametrize("text", ["an advanced robot", "a reversed list"])
+    def test_order_is_a_whole_word(self, text):
+        assert safety.contains_movement_intent(text) is False
+
+    def test_long_input_is_fast(self):
+        start = time.perf_counter()
+        safety.extract_direct_command("not " * 10000 + "hello")
+        assert time.perf_counter() - start < 0.5
 
 
 # ---------------------------------------------------------------------------

@@ -86,11 +86,19 @@ unit-tested without a GPU. Every LLM output passes three layers before a motor m
 1. **Structural** — parse the XML `<response>`/`<command>`; anything that is not one of the
    six valid commands becomes `NONE`.
 2. **Semantic** — a movement command is dropped to `NONE` unless the user's own transcript
-   actually contains a movement phrase (`"going"` never matches `"go"`).
+   actually contains a movement phrase (`"going"` never matches `"go"`). A hint is enough to
+   stop: words such as `"freeze"` or `"wait"`, and `"do not"` in front of a movement, give `STOP`.
 3. **Override** — when the transcript states a direct command, the user's words win over the LLM.
 
-These layers, plus template/hallucination/STT-noise filtering, are covered by **71 tests**
-that run in CI on every push.
+These layers, plus template/hallucination/STT-noise filtering, are covered by **121 tests**
+that run in CI on every push to `main` and every pull request.
+
+**How well it works.** On 120 sentences that two language models wrote without seeing the gate
+(`python scripts/evaluation/gate_eval.py`), it understands 14 of 24 ways to say stop (5 before
+negation and stop words were added) and 14 of 48 orders to move. Of the 48 sentences after which the robot
+must not move, 5 still move it (11 before), for example "please avoid going backward". A missed order
+to move is safe; a missed stop is not. One sentence is in both halves of the set. The sentences were
+opened after the change was written; a code review then led to more fixes, which did not change these numbers.
 
 ## Project Structure
 
@@ -184,7 +192,7 @@ CUDA, or a Raspberry Pi:
 
 ```bash
 pip install -r requirements-dev.txt
-pytest          # 71 tests
+pytest          # 121 tests
 ruff check echo tests
 ```
 
