@@ -11,7 +11,8 @@ The three defensive layers (see README / report.md):
   1. Structural  — parse the XML `<response>`/`<command>` and reject anything
                    that is not one of the six valid commands.
   2. Semantic    — a movement command is dropped to NONE unless the user's own
-                   transcript actually contains a movement phrase.
+                   transcript actually contains a movement phrase. "Do not" in
+                   front of a movement, or any word for stopping, means STOP.
   3. Override    — when the transcript is unambiguous, the user's words win over
                    whatever the LLM produced.
 """
@@ -23,15 +24,19 @@ import re
 # ---------------------------------------------------------------------------
 VALID_COMMANDS = {"FORWARD", "BACKWARD", "LEFT", "RIGHT", "STOP", "NONE"}
 
-# Phrase-based movement triggers (replaces fragile single-word matching).
-MOVEMENT_PHRASES = [
-    "move forward", "go forward", "advance",
-    "move backward", "go backward", "move back", "go back", "reverse", "retreat",
-    "turn left", "go left", "move left",
-    "turn right", "go right", "move right",
-    "stop now", "please stop", "halt",
-]
-MOVEMENT_SINGLE_WORDS = {"forward", "backward", "stop", "halt"}
+# Stopping is safe, so a hint is enough. Moving is not, so it takes a clear order
+# (see extract_direct_command).
+STOP_WORDS = (r"(?:stop|halt|freeze|stay|wait|pause|brake|whoa|cease|terminate"
+              r"|(?:stand|keep|be|hold) still|hold (?:on|it|position))")
+STOP_REGEX = re.compile(rf"\b{STOP_WORDS}\b")
+# Any form of these counts after a negation: "go", "going", "reversed".
+MOVE_REGEX = re.compile(r"\b(?:go(?:es|ing)?\b|mov|driv|turn|rotat|spin|step|roll|back up"
+                        r"|forward|backward|advanc|revers|retreat)")
+NEGATION_REGEX = re.compile(r"\b(?:not|never|cannot|\w+n't"
+                            r"|(?:do|did|does|ca|wo|would|could|should|must|is|are|was)nt)\b")
+# The only negations that take back a stop. "It won't stop" is a cry for help, not one of them.
+NEGATED_STOP_REGEX = re.compile(rf"\b(do not|don't|dont|never)\s+(?:ever\s+|just\s+)?{STOP_WORDS}\b"
+                                r"|\b(can't|cant|cannot) wait\b")
 
 # Template / placeholder text that must never be spoken aloud.
 TEMPLATE_PATTERNS = [
@@ -74,30 +79,27 @@ ALL_YOLO_OBJECTS = {
 # Movement-intent detection (safety layers 2 & 3)
 # ---------------------------------------------------------------------------
 def contains_movement_intent(transcript: str) -> bool:
-    """Phrase-based matching to avoid false positives like 'going' -> 'go'."""
-    text_lower = transcript.lower()
-    for phrase in MOVEMENT_PHRASES:
-        if phrase in text_lower:
-            return True
-    for word in MOVEMENT_SINGLE_WORDS:
-        if re.search(rf'\b{word}\b', text_lower):
-            return True
-    return False
+    """True if the transcript itself holds an order; 'going' is not 'go forward'."""
+    return extract_direct_command(transcript) is not None
 
 
 def extract_direct_command(transcript: str):
     """Phrase-based command extraction — the user's words are the final arbiter."""
-    t = transcript.lower()
-    if "move forward" in t or "go forward" in t or "advance" in t:
+    # Take out the negated stop word, but keep its "do not": it may also cover a movement.
+    t = NEGATED_STOP_REGEX.sub(r"\1\2 ", transcript.lower().replace("\u2019", "'"))
+    if STOP_REGEX.search(t):
+        return "STOP"
+    negation = NEGATION_REGEX.search(t)
+    if negation and MOVE_REGEX.search(t, negation.end()):
+        return "STOP"
+    if "move forward" in t or "go forward" in t or re.search(r'\badvance\b', t):
         return "FORWARD"
-    if "move back" in t or "go back" in t or "reverse" in t or "retreat" in t:
+    if "move back" in t or "go back" in t or re.search(r'\b(?:reverse|retreat)\b', t):
         return "BACKWARD"
     if "turn left" in t or "go left" in t or "move left" in t:
         return "LEFT"
     if "turn right" in t or "go right" in t or "move right" in t:
         return "RIGHT"
-    if re.search(r'\bstop\b', t) or re.search(r'\bhalt\b', t):
-        return "STOP"
     if re.search(r'\bforward\b', t):
         return "FORWARD"
     if re.search(r'\bbackward\b', t):

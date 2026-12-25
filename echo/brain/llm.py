@@ -13,12 +13,13 @@ from echo import config
 from echo.brain import safety
 
 
-def _build_system_prompt(has_movement_intent: bool) -> str:
-    movement_note = (
-        "The user explicitly requested a movement. A movement command MAY be appropriate."
-        if has_movement_intent else
-        "The user did NOT request any movement. The <command> MUST be NONE."
-    )
+def _build_system_prompt(direct_command) -> str:
+    if direct_command == "STOP":
+        movement_note = "The user wants the robot to stop or stay. The <command> MUST be STOP."
+    elif direct_command:
+        movement_note = "The user explicitly requested a movement. A movement command MAY be appropriate."
+    else:
+        movement_note = "The user did NOT request any movement. The <command> MUST be NONE."
     return (
         "You are Echo, a helpful robot assistant with a camera and motor control.\n"
         "You MUST reply using ONLY this exact XML format:\n\n"
@@ -63,9 +64,9 @@ def query_brain(ollama_model, conv_history, visual_context, user_input, on_error
     try:
         print(f"{Fore.YELLOW}[BRAIN]{Style.RESET_ALL} Querying Ollama ({ollama_model})...")
 
-        has_movement_intent = safety.contains_movement_intent(user_input)
+        direct_command = safety.extract_direct_command(user_input)
         context_block = safety.build_context_block(visual_context)
-        system_prompt = _build_system_prompt(has_movement_intent)
+        system_prompt = _build_system_prompt(direct_command)
 
         user_message = (
             f"{context_block}\n\n"
